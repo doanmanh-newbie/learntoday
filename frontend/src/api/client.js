@@ -305,7 +305,10 @@ export const passTestApi = {
 // Từ điển thật + kho từ vựng trong database (backend: /api/dictionary/*)
 export const dictionaryApi = {
   // Lần đầu tra 1 từ: backend gọi từ điển trực tuyến + dịch + lưu vào DB (vài giây); các lần sau trả ngay từ DB
-  lookup: (q) => apiRequest(`/api/dictionary/lookup?q=${encodeURIComponent(q)}`, { timeout: 30000 }),
+  // prefetch=true: tải trước khi rê chuột vào gợi ý -> backend không ghi lịch sử tra / lượt tra
+  lookup: (q, { prefetch = false } = {}) => apiRequest(`/api/dictionary/lookup?q=${encodeURIComponent(q)}${prefetch ? '&prefetch=1' : ''}`, { timeout: 30000 }),
+  // Phần bổ sung (phiên âm, audio, định nghĩa Anh-Anh, ví dụ, đồng/trái nghĩa, CEFR) - tải sau lookup
+  extra: (q) => apiRequest(`/api/dictionary/extra?q=${encodeURIComponent(q)}`, { timeout: 20000 }),
   suggest: (q, limit = 8) => apiRequest(`/api/dictionary/suggest?q=${encodeURIComponent(q)}&limit=${limit}`, { timeout: 8000 }),
   save: (data) => apiRequest('/api/dictionary/save', { method: 'POST', body: JSON.stringify(data), timeout: 30000 }),
 };

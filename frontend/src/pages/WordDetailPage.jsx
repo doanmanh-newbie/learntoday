@@ -1,13 +1,16 @@
 // src/pages/WordDetailPage.jsx
 // Trang chi tiết từ - dữ liệu THẬT: từ điển trực tuyến + bản dịch tiếng Việt, được lưu sẵn trong database
 // (backend: GET /api/dictionary/lookup). Mọi nghĩa của mọi loại từ; lưu vào thư mục qua POST /api/dictionary/save.
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import HighlightWord from "../components/word/HighlightWord";
 import SaveModal from "../components/sections/dashboard/SaveModal";
 import { speak } from "../utils/tts";
 import { dictionaryApi, foldersApi } from "../api/client";
-import { toUiEntry } from "../api/adapters";
+import { toUiEntry, toUiExtra } from "../api/adapters";
 import useAutoTranslate from "../hooks/useAutoTranslate";
+import { fetchExtra, fetchLookup, getCachedExtra, getCachedLookup, patchCachedLookup } from "../features/dictionary/lookupCache";
+import { Skeleton } from "../components/ui/skeleton";
 
 const TAB_ANH_VIET = { id: "anh-viet", label: "ANH - VIỆT" };
 const TAB_ANH_ANH = { id: "anh-anh", label: "ANH - ANH" };
@@ -15,13 +18,67 @@ const TAB_DONG_NGHIA = { id: "dong-nghia", label: "ĐỒNG / TRÁI NGHĨA" };
 const TAB_THANH_NGU = { id: "thanh-ngu", label: "THÀNH NGỮ" };
 const TAB_CHUYEN_NGANH = { id: "chuyen-nganh", label: "CHUYÊN NGÀNH" };
 
-/** Chỉ hiện tab có nội dung: từ điển tích hợp có thành ngữ/chuyên ngành nhưng không có định nghĩa tiếng Anh hay đồng nghĩa. */
+/** Gộp phần bổ sung (/extra) vào mục từ: phiên âm/audio còn thiếu, định nghĩa Anh-Anh, đồng/trái nghĩa và ví dụ
+ * theo đúng loại từ (chỉ khi loại từ đó trong từ điển tích hợp chưa có ví dụ nào). */
+function mergeView(entry, extra) {
+  const ownEnglish = entry.meanings.filter((m) => m.definitions.some((d) => d.en))
+    .map((m) => ({ ...m, definitions: m.definitions.filter((d) => d.en).map((d) => ({ en: d.en, example: d.example })) }));
+  const english = ownEnglish.length ? ownEnglish : (extra?.english || []);
+  const enFor = (pos) => english.find((e) => e.pos === pos);
+  const meanings = entry.meanings.map((m) => {
+    const en = enFor(m.pos);
+    const hasExamples = m.definitions.some((d) => d.examples.length);
+    return {
+      ...m,
+      synonyms: m.synonyms.length ? m.synonyms : (en?.synonyms || []),
+      antonyms: m.antonyms.length ? m.antonyms : (en?.antonyms || []),
+      extraExamples: hasExamples || !en ? [] : en.definitions.filter((d) => d.example).slice(0, 3).map((d) => ({ en: d.example, vi: d.exampleVi })),
+    };
+  });
+  // Loại từ chỉ có trong từ điển Anh-Anh (vd "interface" còn là động từ): thêm vào, nghĩa tiếng Việt dịch tự động
+  if (!ownEnglish.length) {
+    const have = new Set(entry.meanings.map((m) => m.pos));
+    for (const en of english) {
+      if (have.has(en.pos)) continue;
+      meanings.push({
+        pos: en.pos, posLabel: en.posLabel, note: "theo từ điển Anh–Anh, dịch tự động",
+        synonyms: en.synonyms, antonyms: en.antonyms, extraExamples: [],
+        definitions: en.definitions.slice(0, 3).map((d) => ({
+          en: d.en, vi: d.vi, examples: d.example ? [{ en: d.example, vi: d.exampleVi }] : [],
+        })),
+      });
+    }
+  }
+  return {
+    ...entry,
+    phonetic: entry.phonetic || extra?.phonetic || "",
+    audio: { uk: entry.audio.uk || extra?.audio?.uk || "", us: entry.audio.us || extra?.audio?.us || "" },
+    meanings, english,
+    cardExamples: extra?.examples || [],
+    cefr: extra?.cefr || "", academic: !!extra?.academic,
+  };
+}
+
+/** Nhóm đồng/trái nghĩa theo loại từ: ưu tiên loại từ của mục chính, thêm loại chỉ có ở phần tiếng Anh. */
+function synGroups(entry) {
+  const seen = new Set(entry.meanings.map((m) => m.pos));
+  return [...entry.meanings, ...entry.english.filter((m) => !seen.has(m.pos))]
+    .filter((m) => m.synonyms.length || m.antonyms.length);
+}
+
+const LOOKUP_FOLDER = "Từ tra từ điển";
+
+const levelChip = {
+  padding: "2px 10px", borderRadius: 10, fontSize: 12, fontWeight: 800, letterSpacing: 0.4,
+  color: "#fcd34d", border: "1px solid rgba(252,211,77,0.4)", background: "rgba(252,211,77,0.08)", alignSelf: "center",
+};
+const sectionLabel = { margin: "0 0 6px 20px", fontSize: 12, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: "#6b7680" };
+
+/** Chỉ hiện tab có nội dung. */
 function tabsFor(entry) {
-  const hasEnglish = entry.meanings.some((m) => m.definitions.some((d) => d.en));
-  const hasSynonyms = entry.meanings.some((m) => m.synonyms.length || m.antonyms.length);
   const tabs = [TAB_ANH_VIET];
-  if (hasEnglish) tabs.push(TAB_ANH_ANH);
-  if (hasSynonyms || entry.origin !== "lexicon") tabs.push(TAB_DONG_NGHIA);
+  if (entry.english.length) tabs.push(TAB_ANH_ANH);
+  if (synGroups(entry).length) tabs.push(TAB_DONG_NGHIA);
   if (entry.idioms.length) tabs.push(TAB_THANH_NGU);
   if (entry.domains.length) tabs.push(TAB_CHUYEN_NGANH);
   return tabs;
@@ -41,26 +98,70 @@ function playAudio(url, word, voice) {
   }
 }
 
+const okResult = (key, res) => ({
+  key, status: "ok", entry: toUiEntry(res.entry), message: "", savedFolderIds: res.saved_folder_ids || [], source: res.source,
+});
+
+/** Một câu ví dụ: tô đậm từ đang tra, nút nghe đọc câu. */
+function ExampleText({ text, word, color = "#14b8a6", size = 14 }) {
+  return (
+    <p style={{ color, fontSize: size, margin: "0 0 2px", fontWeight: 500, display: "flex", gap: 6, alignItems: "baseline" }}>
+      <button type="button" onClick={() => speak(text, "en-US")} aria-label={`Nghe câu: ${text}`} title="Nghe câu"
+        style={{ border: "none", background: "none", padding: 0, cursor: "pointer", fontSize: 12, opacity: 0.75, flexShrink: 0 }}>🔊</button>
+      <span><HighlightWord text={text} word={word} color="#f1f5f9" /></span>
+    </p>
+  );
+}
+
+/** Khung xương giống bố cục trang (tiêu đề, tab, các dòng nghĩa) thay cho chữ "Đang tải". */
+function WordSkeleton({ word }) {
+  const bar = (w, h = 14, mb = 10) => <Skeleton style={{ width: w, height: h, marginBottom: mb, background: "rgba(255,255,255,0.07)" }} />;
+  return (
+    <div aria-busy="true" aria-label={`Đang tra từ ${word}`}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
+        <h1 style={{ color: "#ffffff", fontSize: 36, fontWeight: 900, margin: 0 }}>{word}</h1>
+        {bar(90, 18, 0)}
+      </div>
+      {bar(160, 12, 22)}
+      {bar("100%", 1, 22)}
+      {bar(110, 30, 22)}
+      {bar(140, 20, 16)}
+      {bar("70%")}{bar("55%")}{bar("62%", 14, 24)}
+      {bar(120, 20, 16)}
+      {bar("65%")}{bar("48%")}
+    </div>
+  );
+}
+
 export default function WordDetailPage({ word }) {
   const [activeTab, setActiveTab] = useState("anh-viet");
   const [nonce, setNonce] = useState(0);               // tăng để tra lại (nút "Thử lại")
   const reqKey = `${word}|${nonce}`;
   // result.key cho biết kết quả thuộc yêu cầu nào -> "đang tải" suy ra được, không cần setState đồng bộ trong effect
-  const [result, setResult] = useState({ key: null, status: "loading", entry: null, message: "", savedFolderIds: [], source: "" });
+  // Có trong bộ nhớ tạm (đã mở / đã tải trước) -> hiện ngay, effect bên dưới vẫn tải bản mới ở nền
+  const [result, setResult] = useState(() => {
+    const cached = getCachedLookup(word);
+    return cached ? okResult(`${word}|0`, cached) : { key: null, status: "loading", entry: null, message: "", savedFolderIds: [], source: "" };
+  });
   const [folders, setFolders] = useState([]);
   const [showSave, setShowSave] = useState(false);
   const [toast, setToast] = useState("");
   const [didYouMean, setDidYouMean] = useState([]);
+  const navigate = useNavigate();
+  const [learning, setLearning] = useState(false);
+  const [extraState, setExtraState] = useState(() => {
+    const w = getCachedLookup(word)?.entry?.word;
+    const cached = w && getCachedExtra(w);
+    return cached ? { key: w, data: toUiExtra(cached) } : { key: null, data: null };
+  });
 
   useEffect(() => {
     let cancelled = false;
-    dictionaryApi.lookup(word)
-      .then((res) => {
-        if (cancelled) return;
-        setResult({ key: reqKey, status: "ok", entry: toUiEntry(res.entry), message: "", savedFolderIds: res.saved_folder_ids || [], source: res.source });
-      })
+    fetchLookup(word)
+      .then((res) => { if (!cancelled) setResult(okResult(reqKey, res)); })
       .catch((err) => {
         if (cancelled) return;
+        if (getCachedLookup(word) && err.status !== 404) return;   // đang hiện bản trong bộ nhớ: lỗi mạng thì giữ nguyên
         setResult({
           key: reqKey, status: err.status === 404 ? "notfound" : "error", entry: null, savedFolderIds: [], source: "",
           message: err.message || "Không tra được từ này.",
@@ -95,6 +196,7 @@ export default function WordDetailPage({ word }) {
   const handleSave = async (folderId) => {
     const res = await dictionaryApi.save({ word: result.entry.word, folder_id: folderId });
     setResult((r) => ({ ...r, savedFolderIds: [...new Set([...r.savedFolderIds, folderId])] }));
+    patchCachedLookup(word, (c) => ({ saved_folder_ids: [...new Set([...(c.saved_folder_ids || []), folderId])] }));
     setToast(res.already_saved ? `"${result.entry.word}" đã có trong thư mục này rồi` : `Đã lưu "${result.entry.word}" vào thư mục`);
     setTimeout(() => setToast(""), 2200);
   };
@@ -105,9 +207,43 @@ export default function WordDetailPage({ word }) {
     return created.folder.id;
   };
 
+  // "Học ngay": lưu vào thư mục riêng cho từ tra cứu rồi mở buổi học -> từ đi qua luồng học + ôn tập (SRS) chuẩn
+  const learnNow = async () => {
+    setLearning(true);
+    try {
+      const id = folders.find((f) => f.name === LOOKUP_FOLDER)?.id || await handleCreate(LOOKUP_FOLDER);
+      await handleSave(id);
+      navigate(`/app/learn/${id}`);
+    } catch (err) {
+      setToast(err?.message || "Chưa mở được buổi học, thử lại nhé.");
+      setTimeout(() => setToast(""), 3000);
+      setLearning(false);
+    }
+  };
+
   const retry = useCallback(() => setNonce((n) => n + 1), []);
   const loading = result.key !== reqKey;
-  const tr = useAutoTranslate(result.status === "ok" ? result.entry : null);
+  const okEntry = !loading && result.status === "ok" ? result.entry : null;
+
+  // Tải phần bổ sung sau khi nghĩa chính đã hiện (không chặn trang). Lỗi -> coi như không có bổ sung.
+  const extraKey = okEntry ? okEntry.word : null;
+  useEffect(() => {
+    if (!extraKey || extraState.key === extraKey) return undefined;   // đã có (state khởi tạo từ bộ nhớ tạm)
+    let cancelled = false;
+    const cached = getCachedExtra(extraKey);
+    (cached ? Promise.resolve(cached) : fetchExtra(extraKey))
+      .then((res) => { if (!cancelled) setExtraState({ key: extraKey, data: toUiExtra(res) }); })
+      .catch(() => { if (!cancelled) setExtraState({ key: extraKey, data: null }); });
+    return () => { cancelled = true; };
+  }, [extraKey, extraState.key]);
+  const extraLoading = !!extraKey && extraState.key !== extraKey;
+  const extra = extraState.key === extraKey ? extraState.data : null;
+  const view = useMemo(() => (okEntry ? mergeView(okEntry, extra) : null), [okEntry, extra]);
+  // Dịch tự động: nghĩa/ví dụ chưa dịch của mục từ + ví dụ bổ sung lấy từ định nghĩa tiếng Anh
+  const trInput = useMemo(() => view && {
+    meanings: [...view.meanings, { definitions: [{ en: "", vi: "-", examples: view.meanings.flatMap((m) => m.extraExamples) }] }],
+  }, [view]);
+  const tr = useAutoTranslate(trInput);
 
   const back = (
     <div style={{ marginBottom: 16 }}>
@@ -119,10 +255,7 @@ export default function WordDetailPage({ word }) {
     return (
       <div style={{ maxWidth: 680, margin: "0 auto" }}>
         {back}
-        <div style={{ padding: 40, textAlign: "center", color: "#a2acb3" }}>
-          <p style={{ margin: 0 }}>Đang tra từ “{word}”...</p>
-          <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "#a2acb3" }}>Lần đầu tra một từ có thể mất vài giây (từ đó sẽ được lưu lại để lần sau hiện ngay).</p>
-        </div>
+        <WordSkeleton word={word} />
       </div>
     );
   }
@@ -159,7 +292,7 @@ export default function WordDetailPage({ word }) {
     );
   }
 
-  const { entry } = result;
+  const entry = view;
   const saved = result.savedFolderIds.length;
   const tabs = tabsFor(entry);
   // Tab đang chọn có thể không tồn tại ở từ này (vd: từ trước có "Thành ngữ", từ này không) -> về tab đầu có nội dung
@@ -174,22 +307,32 @@ export default function WordDetailPage({ word }) {
       <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 6 }}>
         <h1 style={{ color: "#ffffff", fontSize: 36, fontWeight: 900, margin: 0 }}>{entry.word}</h1>
         {entry.phonetic && <span style={{ color: "#a2acb3", fontSize: 18 }}>{entry.phonetic}</span>}
+        {entry.cefr && <span title="Trình độ CEFR" style={levelChip}>{entry.cefr}</span>}
+        {entry.academic && <span title="Từ vựng học thuật (NAWL)" style={{ ...levelChip, color: "#c4b5fd", borderColor: "rgba(196,181,253,0.4)", background: "rgba(196,181,253,0.08)" }}>Học thuật</span>}
         <button aria-label="Nghe giọng Anh-Anh" onClick={() => playAudio(entry.audio.uk, entry.word, "en-GB")} style={roundBtn}>🔊 UK</button>
         <button aria-label="Nghe giọng Anh-Mỹ" onClick={() => playAudio(entry.audio.us, entry.word, "en-US")} style={roundBtn}>🔊 US</button>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button
           onClick={() => setShowSave(true)}
           style={{
-            marginLeft: "auto", padding: "8px 16px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600,
+            padding: "8px 16px", borderRadius: 10, cursor: "pointer", fontSize: 14, fontWeight: 600,
             background: "rgba(20,184,166,0.12)", border: "1px solid rgba(20,184,166,0.35)", color: "#5eead4",
           }}
         >
-          {saved ? `✓ Đã lưu (${saved} thư mục) · Lưu thêm` : "💾 Lưu vào thư mục"}
+          {saved ? `✓ Đã lưu (${saved}) · Lưu thêm` : "💾 Lưu vào thư mục"}
         </button>
+        <button onClick={learnNow} disabled={learning} title={`Lưu vào thư mục "${LOOKUP_FOLDER}" và học ngay`}
+          style={{ padding: "8px 16px", borderRadius: 10, cursor: learning ? "wait" : "pointer", fontSize: 14, fontWeight: 700,
+            background: "#14b8a6", border: "1px solid #14b8a6", color: "#042f2e", opacity: learning ? 0.7 : 1 }}>
+          {learning ? "Đang mở…" : "📖 Học ngay"}
+        </button>
+        </div>
       </div>
       <p style={{ margin: "0 0 12px", fontSize: 12, color: "#a2acb3" }}>
         {result.source === "lexicon"
           ? "Từ điển Anh–Việt tích hợp"
           : result.source === "database" ? "Dữ liệu từ kho từ vựng đã lưu" : "Vừa tra từ điển trực tuyến và đã lưu vào kho từ vựng"}
+        {extraLoading && <span style={{ marginLeft: 8, color: "#6b7680" }}>· đang tải phiên âm, ví dụ…</span>}
       </p>
       {(entry.redirectedFrom || entry.matchedFrom) && (
         <p role="note" style={{ margin: "0 0 12px", fontSize: 13, color: "#99f6e4" }}>
@@ -251,28 +394,62 @@ export default function WordDetailPage({ word }) {
                     </p>}
                 {d.examples.map((ex, k) => (
                   <div key={k} style={{ marginLeft: 20, marginBottom: 4 }}>
-                    <p style={{ color: "#14b8a6", fontSize: 14, margin: "0 0 2px", fontWeight: 500 }}>{ex.en}</p>
+                    <ExampleText text={ex.en} word={entry.word} />
                     {(ex.vi || tr.vi(ex.en)) && <p style={{ color: "#a2acb3", fontSize: 13, margin: 0 }}>{ex.vi || tr.vi(ex.en)}</p>}
                   </div>
                 ))}
               </div>
             ))}
+            {m.extraExamples.length > 0 && (
+              <div style={{ marginTop: 6 }}>
+                <p style={sectionLabel}>Ví dụ</p>
+                {m.extraExamples.map((ex) => (
+                  <div key={ex.en} style={{ marginLeft: 20, marginBottom: 8 }}>
+                    <ExampleText text={ex.en} word={entry.word} />
+                    {(ex.vi || tr.vi(ex.en)) && <p style={{ color: "#a2acb3", fontSize: 13, margin: 0 }}>{ex.vi || tr.vi(ex.en)}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {m.synonyms.length > 0 && (
+              <p style={{ margin: "8px 0 0", fontSize: 13.5, color: "#a2acb3" }}>
+                <span style={{ color: "#a3bd6a", fontWeight: 700, marginRight: 8 }}>Đồng nghĩa:</span>
+                {m.synonyms.slice(0, 6).map((w, k) => (
+                  <span key={w}>{k > 0 && ", "}<Link to={`/app/dictionary/${encodeURIComponent(w)}`} style={{ color: "#e9edef" }}>{w}</Link></span>
+                ))}
+              </p>
+            )}
           </div>
         ))}
 
-        {tab === "anh-anh" && entry.meanings.map((m) => (
+        {tab === "anh-viet" && entry.cardExamples.length > 0 && (
+          <div style={{ marginBottom: 24, padding: "14px 16px", borderRadius: 12, background: "rgba(20,184,166,0.06)", border: "1px solid rgba(20,184,166,0.18)" }}>
+            <p style={{ ...sectionLabel, marginLeft: 0 }}>Câu ví dụ trong thẻ học</p>
+            {entry.cardExamples.map((ex) => (
+              <div key={ex.en} style={{ marginBottom: 6 }}>
+                <ExampleText text={ex.en} word={entry.word} color="#e9edef" size={14.5} />
+                {ex.vi && <p style={{ color: "#a2acb3", fontSize: 13, margin: 0 }}>{ex.vi}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "anh-anh" && entry.english.map((m) => (
           <div key={m.pos} style={{ marginBottom: 20 }}>
             <p style={{ color: "#ffffff", fontSize: 18, fontWeight: 800, margin: "0 0 8px" }}>{m.pos}</p>
             {m.definitions.map((d, i) => (
-              d.en && <p key={i} style={{ color: "#e9edef", fontSize: 15, margin: "0 0 8px", lineHeight: 1.6 }}>{i + 1}. {d.en}</p>
+              <div key={i} style={{ margin: "0 0 10px" }}>
+                <p style={{ color: "#e9edef", fontSize: 15, margin: 0, lineHeight: 1.6 }}>{i + 1}. {d.en}</p>
+                {d.example && <div style={{ margin: "2px 0 0 18px", fontStyle: "italic" }}><ExampleText text={d.example} word={entry.word} size={13.5} /></div>}
+              </div>
             ))}
           </div>
         ))}
 
         {tab === "dong-nghia" && (
-          entry.meanings.every((m) => !m.synonyms.length && !m.antonyms.length)
+          synGroups(entry).length === 0
             ? <p style={{ color: "#a2acb3" }}>Từ điển chưa có từ đồng nghĩa / trái nghĩa cho từ này.</p>
-            : entry.meanings.filter((m) => m.synonyms.length || m.antonyms.length).map((m) => (
+            : synGroups(entry).map((m) => (
               <div key={m.pos} style={{ marginBottom: 22 }}>
                 <p style={{ color: "#ffffff", fontSize: 18, fontWeight: 800, margin: "0 0 10px" }}>{m.posLabel}</p>
                 {[["Đồng nghĩa", m.synonyms, "#a3bd6a"], ["Trái nghĩa", m.antonyms, "#f87171"]].map(([label, list, color]) => list.length > 0 && (

@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { speak } from "../../../utils/tts";   // modal dùng chung (DictionaryPage + WordDetailPage) - trước đây thiếu import -> crash khi bấm Lưu
 import { dictionaryApi, foldersApi, searchApi, translateApi } from "../../../api/client";
 import { queryKind, MAX_TRANSLATE_CHARS } from "./queryKind";
+import { prefetchWord } from "../../../features/dictionary/lookupCache";
 
 
 // ─── Inject CSS Animations ───
@@ -161,7 +162,8 @@ function TraTuTab({ initialQuery = "" }) {
                   color: "#5eead4", fontSize: "15px", cursor: "pointer", fontFamily: "Outfit, sans-serif",
                   borderBottom: "0.8px solid rgba(255,255,255,0.04)",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(20,184,166,0.1)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(20,184,166,0.1)"; prefetchWord(s); }}
+                onFocus={() => prefetchWord(s)}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
               >
                 {s}

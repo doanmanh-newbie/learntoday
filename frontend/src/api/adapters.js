@@ -117,6 +117,27 @@ const POS_VI = {
 export const posLabelVi = (pos) => POS_VI[String(pos || '').toLowerCase()] || pos || 'Khác';
 
 /** Mục từ điển từ /api/dictionary/lookup -> dạng UI: có sẵn nhãn tiếng Việt cho từ loại và cờ chưa-dịch. */
+/** Phần bổ sung /api/dictionary/extra -> dạng giao diện. */
+export function toUiExtra(extra) {
+  return {
+    phonetic: extra.phonetic || '',
+    audio: extra.audio || {},
+    english: (extra.meanings || []).map((m) => ({
+      pos: m.pos,
+      posLabel: posLabelVi(m.pos),
+      synonyms: m.synonyms || [],
+      antonyms: m.antonyms || [],
+      definitions: (m.definitions || []).map((d) => ({
+        en: d.definition_en || '', vi: d.meaning_vi || '', example: d.example || '', exampleVi: d.example_vi || '',
+      })),
+    })),
+    examples: extra.examples || [],               // câu ví dụ trong kho thẻ học (đã có bản dịch)
+    cefr: extra.level?.cefr || '',
+    academic: !!extra.level?.academic,
+    available: extra.available !== false,
+  };
+}
+
 export function toUiEntry(entry) {
   return {
     word: entry.word,

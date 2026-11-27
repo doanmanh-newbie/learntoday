@@ -11,3 +11,4 @@ tzdata
 pytz
 requests
 deep-translator
+waitress

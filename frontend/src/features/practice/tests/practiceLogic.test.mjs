@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { usableWords, enoughWords, buildQuiz, scoreQuiz, gradeLabel, buildMatchRound, isMatch, maskedWord, formatSeconds, readBest, saveBestIfBetter } from '../practiceLogic.js';
+import { usableWords, enoughWords, buildQuiz, buildQuizFor, scoreQuiz, gradeLabel, buildMatchRound, isMatch, maskedWord, formatSeconds, readBest, saveBestIfBetter } from '../practiceLogic.js';
 
 const W = (id, word, meaning) => ({ id, word, meaning });
 const pool = [W(1, 'apple', 'quả táo'), W(2, 'book', 'quyển sách'), W(3, 'cat', 'con mèo'), W(4, 'dog', 'con chó'), W(5, 'egg', 'quả trứng'), W(6, 'fish', 'con cá')];
@@ -51,8 +51,21 @@ test('maskedWord, formatSeconds', () => {
 });
 test('kỷ lục chỉ ghi khi tốt hơn', () => {
   const s = mem();
+  assert.equal(saveBestIfBetter('quiz', 0, s), false);   // 0 điểm không phải kỷ lục
   assert.equal(saveBestIfBetter('quiz', 5, s), true);
   assert.equal(saveBestIfBetter('quiz', 5, s), false);
   assert.equal(saveBestIfBetter('quiz', 7, s), true);
   assert.equal(readBest('quiz', s), 7);
+});
+
+test('buildQuizFor: chỉ hỏi đúng các từ sai, đáp án nhiễu lấy từ cả kho', () => {
+  const missed = [pool[0], pool[3]];
+  for (let k = 0; k < 20; k++) {
+    const qs = buildQuizFor(missed, pool, Math.random, ['meaning', 'word']);
+    assert.deepEqual(qs.map((q) => q.word.id).sort(), [1, 4]);
+    for (const q of qs) {
+      assert.equal(q.choices.length, 4);
+      assert.ok(q.choices.includes(q.answer));
+    }
+  }
 });

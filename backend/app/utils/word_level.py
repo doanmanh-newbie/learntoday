@@ -44,3 +44,14 @@ def tier_for_word(word):
     if _DATA is None:
         _DATA = load_levels()
     return tier_for(word, *_DATA)
+
+
+def level_info(word):
+    """{'cefr': 'B1' | None, 'academic': bool} - hiển thị nhãn trình độ trên trang từ điển."""
+    global _DATA
+    if _DATA is None:
+        _DATA = load_levels()
+    cefr, nawl = _DATA
+    w = str(word or '').strip().lower()
+    level = (cefr.get(w) or '').strip().upper() or None
+    return {'cefr': level, 'academic': w in nawl}

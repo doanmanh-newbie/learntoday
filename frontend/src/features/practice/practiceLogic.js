@@ -46,7 +46,13 @@ function makeQuestion(kind, w, pool) {
  */
 export function buildQuiz(words, n = 10, random = Math.random, kinds = QUIZ_KINDS) {
   const pool = usableWords(words);
-  const picked = pickWords(pool, n);
+  return buildQuizFor(pickWords(pool, n), pool, random, kinds);
+}
+
+/** Câu hỏi cho đúng các từ `focus` (vd. "ôn lại từ sai"); đáp án nhiễu vẫn lấy từ cả kho `words`. */
+export function buildQuizFor(focus, words, random = Math.random, kinds = QUIZ_KINDS) {
+  const pool = usableWords([...(focus || []), ...(words || [])]);
+  const picked = shuffle(usableWords(focus), random);
   const order = [];
   while (order.length < picked.length) order.push(...shuffle(kinds, random));
   return picked.map((w, i) => {
@@ -96,6 +102,7 @@ export function readBest(mode, storage = globalThis.localStorage) {
 }
 /** Lưu nếu tốt hơn (điểm cao hơn là tốt hơn). Trả true nếu là kỷ lục mới. */
 export function saveBestIfBetter(mode, score, storage = globalThis.localStorage) {
+  if (!(score > 0)) return false;                    // 0 điểm không phải "kỷ lục mới" (kể cả lần chơi đầu tiên)
   const prev = readBest(mode, storage);
   if (prev != null && score <= prev) return false;
   try { storage?.setItem(bestKey(mode), String(score)); } catch { return false; }

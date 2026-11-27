@@ -27,7 +27,7 @@ from app import db
 from app.models import DictionaryEntry, Folder, FolderWord, LexiconEntry, Word
 from app.services import dict_import
 from app.utils.sql import escape_like
-from app.utils.word_level import tier_for_word
+from app.utils.word_level import level_info, tier_for_word
 
 logger = logging.getLogger(__name__)
 
@@ -265,6 +265,48 @@ def get_entry(word):
     fill_vietnamese(entry)
     _store(key, found=True, data=entry, row=row)
     return entry, 'api'
+
+
+def english_supplement(word):
+    """Phần bổ sung cho trang chi tiết từ: phiên âm, audio, định nghĩa tiếng Anh + ví dụ, đồng/trái nghĩa (từ điển
+    trực tuyến, lưu cache trong dictionary_entries), ví dụ trong kho từ vựng `words`, nhãn CEFR.
+    Từ điển tích hợp (lexicon) chỉ có nghĩa tiếng Việt nên trang gọi thêm cái này sau khi đã hiện nghĩa.
+    Không dịch ở đây (giao diện tự dịch) để phản hồi nhanh. Dịch vụ ngoài lỗi -> english=None, không ném lỗi."""
+    key = normalize_headword(word)
+    if not key:
+        raise LexiconError('Từ cần tra chỉ gồm chữ cái tiếng Anh (tối đa 60 ký tự).', 400, 'INVALID_WORD')
+
+    english, available = None, True
+    row = DictionaryEntry.query.filter_by(word=key).first()
+    if row and row.found:
+        english = row.entry()
+    elif not (row and not row.found and datetime.utcnow() - row.fetched_at < NEGATIVE_CACHE):
+        try:
+            raw = _fetch_raw(key)
+            english = parse_entry(raw, key) if raw else None
+            _store(key, found=english is not None, data=english, row=row)
+        except LexiconUnavailable:
+            available = False
+
+    examples = []                                      # câu ví dụ có sẵn trong kho thẻ học (kèm bản dịch)
+    for w in (Word.query.filter(db.func.lower(Word.word) == key, Word.deleted_at.is_(None)).limit(5)):
+        if w.example and all(e['en'] != w.example for e in examples):
+            examples.append({'en': w.example, 'vi': w.example_meaning or ''})
+
+    return {
+        'word': key,
+        'phonetic': (english or {}).get('phonetic') or '',
+        'audio': (english or {}).get('audio') or {'us': '', 'uk': ''},
+        'meanings': [{
+            'pos': m['pos'],
+            'definitions': [{'definition_en': d['definition_en'], 'meaning_vi': d.get('meaning_vi'),
+                             'example': d.get('example'), 'example_vi': d.get('example_vi')} for d in m['definitions']],
+            'synonyms': m.get('synonyms') or [], 'antonyms': m.get('antonyms') or [],
+        } for m in (english or {}).get('meanings') or []],
+        'examples': examples,
+        'level': level_info(key),
+        'available': available,
+    }
 
 
 def _store(key, found, data, row=None):

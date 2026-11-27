@@ -16,6 +16,9 @@ import BrandLogo from "../../brand/BrandLogo";
 
 // Phát âm dùng chung (đọc giọng Anh-Anh/Anh-Mỹ theo Cài đặt) - trước đây mỗi file tự chép 1 bản, cố định en-US
 import { speak } from "../../../utils/tts";
+import { prefetchWord } from "../../../features/dictionary/lookupCache";
+
+const NEUTRAL_CHIP = { background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)" };
 
 // ─── Header chính ─────────────────────────────────────────────────────────────
 function ThemeToggle() {
@@ -31,7 +34,7 @@ function ThemeToggle() {
       title={light ? "Chế độ tối" : "Chế độ sáng"}
       style={{ padding: "6px 12px", borderRadius: 10, cursor: "pointer", fontSize: 13, fontWeight: 700, whiteSpace: "nowrap",
         color: "#99f6e4", background: "rgba(45,212,191,0.1)", border: "1px solid rgba(45,212,191,0.3)" }}>
-      {light ? "🌙 Tối" : "☀️ Sáng"}
+      {light ? "🌙" : "☀️"}<span className="hidden sm:inline">{light ? " Tối" : " Sáng"}</span>
     </button>
   );
 }
@@ -98,7 +101,7 @@ export default function Header({ minutes, streak = 0, username = 'Bạn', onLogo
 
   return (
     <header
-      className="animate-fade-in-down sticky top-0 z-50 flex items-center gap-4 px-6 py-3"
+      className="animate-fade-in-down sticky top-0 z-50 flex items-center gap-2 sm:gap-4 px-3 sm:px-6 py-3"
       style={{
         background: "rgba(17,19,20,0.85)",
         backdropFilter: "blur(20px)",
@@ -107,10 +110,16 @@ export default function Header({ minutes, streak = 0, username = 'Bạn', onLogo
       }}
     >
       {/* Logo */}
-      <div style={{ minWidth: 148 }}><BrandLogo size={32} to="/app" /></div>
+      <div className="shrink-0 sm:min-w-[148px]"><BrandLogo size={32} to="/app" /></div>
 
       {/* Search + Autocomplete */}
-      <div ref={searchRef} style={{ position: "relative", flex: 1, maxWidth: "320px" }}>
+      {/* Điện thoại: không đủ chỗ cho ô tìm kiếm -> nút mở trang Từ điển (có ô tìm kiếm lớn) */}
+      <button type="button" className="sm:hidden flex items-center justify-center rounded-lg" aria-label="Tìm kiếm từ vựng"
+        onClick={() => navigate("/app/dictionary")}
+        style={{ width: 36, height: 36, color: "#a2acb3", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
+        <SearchIcon />
+      </button>
+      <div ref={searchRef} className="hidden sm:block" style={{ position: "relative", flex: 1, maxWidth: "320px" }}>
         <div style={{ position: "relative" }}>
           <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#a2acb3", pointerEvents: "none" }}>
             <SearchIcon />
@@ -132,7 +141,8 @@ export default function Header({ minutes, streak = 0, username = 'Bạn', onLogo
               <button
                 key={word}
                 style={{ display: "block", width: "100%", padding: "12px 16px", background: "transparent", border: "none", textAlign: "left", color: "#99f6e4", fontSize: "14px", fontWeight: 600, cursor: "pointer", borderBottom: "0.8px solid rgba(255,255,255,0.05)" }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(20,184,166,0.15)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(20,184,166,0.15)"; prefetchWord(word); }}
+                onFocus={() => prefetchWord(word)}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
                 onClick={() => handleSelectWord(word)}
               >
@@ -145,19 +155,34 @@ export default function Header({ minutes, streak = 0, username = 'Bạn', onLogo
 
       <div className="flex-1" />
 
-      <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.18)" }}>
-        <ClockIcon />
-        <span style={{ fontSize: 13, fontWeight: 600, color: "#f87171", fontFamily: "'Outfit',sans-serif" }}>{minutes} phút học</span>
-      </div>
+      {/* Chưa học / chưa có chuỗi: màu trung tính + lời mời, không dùng màu đỏ như đang báo lỗi */}
+      {Number(minutes) > 0 ? (
+        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.18)" }}>
+          <ClockIcon />
+          <span style={{ fontSize: 13, fontWeight: 600, color: "#f87171", fontFamily: "'Outfit',sans-serif" }}>{minutes} phút học</span>
+        </div>
+      ) : (
+        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg" title="Thời gian học hôm nay" style={NEUTRAL_CHIP}>
+          <span style={{ filter: "grayscale(1)", opacity: 0.7, display: "inline-flex" }}><ClockIcon /></span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "#a2acb3", fontFamily: "'Outfit',sans-serif" }}>Hôm nay chưa học</span>
+        </div>
+      )}
 
-      <div style={{ width: 1, height: 24, background: "rgba(255,255,255,0.08)" }} />
+      <div className="hidden md:block" style={{ width: 1, height: 24, background: "rgba(255,255,255,0.08)" }} />
 
       <ThemeToggle />
 
-      <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg animate-streak-bounce" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)" }}>
-        <FireIcon />
-        <span style={{ fontSize: 13, fontWeight: 700, color: "#f87171", fontFamily: "'Outfit',sans-serif" }}>{streak} ngày</span>
-      </div>
+      {streak > 0 ? (
+        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg animate-streak-bounce" title={`Chuỗi ${streak} ngày học liên tiếp`} style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)" }}>
+          <FireIcon />
+          <span style={{ fontSize: 13, fontWeight: 700, color: "#f87171", fontFamily: "'Outfit',sans-serif" }}>{streak}<span className="hidden sm:inline"> ngày</span></span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg" title="Học hôm nay để bắt đầu chuỗi ngày liên tiếp" style={NEUTRAL_CHIP}>
+          <span style={{ filter: "grayscale(1)", opacity: 0.7, display: "inline-flex" }}><FireIcon /></span>
+          <span className="hidden sm:inline" style={{ fontSize: 13, fontWeight: 600, color: "#a2acb3", fontFamily: "'Outfit',sans-serif" }}>Bắt đầu chuỗi</span>
+        </div>
+      )}
 
       {/* User dropdown */}
       <div className="relative">
@@ -165,7 +190,7 @@ export default function Header({ minutes, streak = 0, username = 'Bạn', onLogo
           <div className="pulse-ring relative" style={{ width: 28, height: 28, borderRadius: "50%", background: "linear-gradient(135deg,#0f766e,#0e8077)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700, color: "white" }}>
             {initials || 'U'}
           </div>
-          <span style={{ fontSize: 13, fontWeight: 500, color: "#99f6e4" }}>{username}</span>
+          <span className="hidden sm:inline" style={{ fontSize: 13, fontWeight: 500, color: "#99f6e4" }}>{username}</span>
           <span style={{ color: "#a2acb3", transition: "transform 0.2s", transform: dropdownOpen ? "rotate(180deg)" : "none", display: "flex" }}>
             <ChevronDownIcon />
           </span>

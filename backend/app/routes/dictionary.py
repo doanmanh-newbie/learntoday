@@ -42,8 +42,9 @@ def lookup():
     if entry is None:
         return jsonify({'message': f'Không tìm thấy từ "{word}" trong từ điển.', 'code': 'WORD_NOT_FOUND'}), 404
 
-    lex.record_lookup(word)
-    _record_history(request.user_id, word)
+    if request.args.get('prefetch') != '1':           # tải trước khi rê chuột vào gợi ý: chưa phải người dùng tra thật
+        lex.record_lookup(word)
+        _record_history(request.user_id, word)
 
     # Từ này đã có trong kho từ vựng chung chưa, và người dùng đã lưu vào thư mục nào của họ?
     db_word = Word.query.filter(db.func.lower(Word.word) == entry['word'], Word.deleted_at.is_(None)).first()
@@ -59,6 +60,16 @@ def lookup():
         'word_id': db_word.id if db_word else None,
         'saved_folder_ids': saved_folder_ids,
     }), 200
+
+
+@bp.route('/extra', methods=['GET'])
+@token_required
+def extra():
+    """Bổ sung cho trang chi tiết: phiên âm, audio, định nghĩa Anh-Anh, ví dụ, đồng/trái nghĩa, CEFR (tải sau lookup)."""
+    try:
+        return jsonify(lex.english_supplement(request.args.get('q'))), 200
+    except lex.LexiconError as e:
+        return _lex_error(e)
 
 
 @bp.route('/suggest', methods=['GET'])

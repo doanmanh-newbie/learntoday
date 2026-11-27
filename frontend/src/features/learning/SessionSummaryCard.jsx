@@ -64,9 +64,18 @@ export default function SessionSummary({ mode, words, wrongCounts, answered, cor
         <div style={{ fontWeight: 700, color: '#bae6fd', marginBottom: 4 }}>❄️ Băng giữ chuỗi: {extra.freezes ?? 0}/2</div>
         <div style={{ color: '#a2acb3', fontSize: 13 }}>Học liên tục đủ 7 ngày được 1 băng (giữ tối đa 2). Lỡ một ngày, băng tự dùng để chuỗi không bị mất.</div>
       </div>
-      <div style={{ textAlign: 'center' }}>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+        {mode === 'learn' && words.length > 0 && (
+          // Luyện ngay khi còn nhớ: trắc nghiệm đúng các từ vừa học (đáp án nhiễu lấy từ các từ đã học khác)
+          <button type="button" onClick={() => navigate('/app/luyen-tap/quiz', { state: { focusWords: words.slice(0, 10) } })}
+            style={{ padding: '14px 28px', fontSize: 15, borderRadius: 14, border: 'none', cursor: 'pointer', fontWeight: 800, color: '#fff', background: 'linear-gradient(135deg,#0f766e,#0e8077)' }}>
+            ⚡ Luyện ngay {Math.min(words.length, 10)} từ vừa học
+          </button>
+        )}
         <button type="button" onClick={onBack}
-          style={{ padding: '14px 36px', fontSize: 15, borderRadius: 14, border: 'none', cursor: 'pointer', fontWeight: 800, color: '#fff', background: 'linear-gradient(135deg,#0f766e,#0e8077)' }}>
+          style={mode === 'learn' && words.length > 0
+            ? { padding: '14px 28px', fontSize: 15, borderRadius: 14, cursor: 'pointer', fontWeight: 700, color: '#e9edef', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)' }
+            : { padding: '14px 36px', fontSize: 15, borderRadius: 14, border: 'none', cursor: 'pointer', fontWeight: 800, color: '#fff', background: 'linear-gradient(135deg,#0f766e,#0e8077)' }}>
           🏠 Về trang chủ
         </button>
       </div>
