@@ -235,7 +235,11 @@ class AIPractice(ApiTestCase):
         ai_limiter.reset()
         self.patcher = mock.patch.dict(os.environ, {}, clear=False)
         self.patcher.start()
-        os.environ.pop('ANTHROPIC_API_KEY', None)
+        # Cô lập khỏi .env của máy chạy test: AI_PROVIDER/GEMINI_* ở đó làm test chọn nhầm nhà cung cấp
+        for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_BASE_URL', 'AI_PROVIDER', 'GEMINI_API_KEY',
+                  'GOOGLE_API_KEY', 'GEMINI_MODEL', 'GEMINI_BASE_URL', 'GEMINI_RPM', 'GEMINI_THINKING_BUDGET',
+                  'AI_RATE_LIMIT_PER_HOUR'):
+            os.environ.pop(k, None)
         self.addCleanup(self.patcher.stop)
 
     def sentence(self, headers, **params):

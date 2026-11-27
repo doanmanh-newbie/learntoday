@@ -28,7 +28,15 @@ class MigrationChain(unittest.TestCase):
         self.migrations_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'migrations')
 
     def tearDown(self):
-        os.unlink(self.tmp.name)
+        # Windows không cho xóa file SQLite khi còn kết nối mở -> đóng hết kết nối của engine trước
+        from app import db
+        with self.app.app_context():
+            db.session.remove()
+            db.engine.dispose()
+        try:
+            os.unlink(self.tmp.name)
+        except PermissionError:
+            pass                                       # vẫn bị giữ (vd antivirus): file tạm, hệ điều hành tự dọn
 
     def test_single_head(self):
         from alembic.config import Config as AlembicConfig
